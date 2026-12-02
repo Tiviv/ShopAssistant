@@ -812,6 +812,33 @@ function bgIntegerWords(n, gender) {
   if (last.length === 1 && head.length) return head.join(" ") + " и " + last[0];
   return [...head, joinWithAnd(last)].join(" ");
 }
+// English offers get the same line in English: "One thousand two hundred
+// thirty-four euros and 80 cents".
+const EN_ONES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+const EN_TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+function enTriple(n) {
+  const parts = [];
+  const h = Math.floor(n / 100), rest = n % 100;
+  if (h) parts.push(EN_ONES[h] + " hundred");
+  if (rest >= 20) parts.push(EN_TENS[Math.floor(rest / 10)] + (rest % 10 ? "-" + EN_ONES[rest % 10] : ""));
+  else if (rest) parts.push(EN_ONES[rest]);
+  return parts.join(" ");
+}
+function enIntegerWords(n) {
+  if (n === 0) return "zero";
+  const groups = [[Math.floor(n / 1e6), " million"], [Math.floor(n / 1000) % 1000, " thousand"], [n % 1000, ""]];
+  return groups.filter(([k]) => k).map(([k, w]) => enTriple(k) + w).join(" ");
+}
+function amountInWordsEn(total) {
+  const v = Number(total) || 0;
+  const allCents = Math.round(Math.abs(v) * 100);
+  const euros = Math.floor(allCents / 100), cents = allCents % 100;
+  let words = enIntegerWords(euros) + (euros === 1 ? " euro" : " euros");
+  if (cents) words += " and " + String(cents).padStart(2, "0") + (cents === 1 ? " cent" : " cents");
+  if (v < 0 && allCents) words = "minus " + words;
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+function amountInWordsIn(l, total) { return l === "en" ? amountInWordsEn(total) : amountInWordsBg(total); }
 function amountInWordsBg(total) {
   const v = Number(total) || 0;
   const allCents = Math.round(Math.abs(v) * 100);
@@ -2967,7 +2994,7 @@ function renderPrintable(doc) {
         <div>${T("taxBase")}: ${m(doc.subtotal)}</div>
         <div>${T("vatLabel")} (${doc.vatRate}%): ${m(doc.vatAmount)}</div>
         <div style="font-weight:600; font-size:15px;">${T("totalToPay")}: ${m(doc.total)}</div>
-        ${doc.docType !== "offer" ? `<div style="font-style:italic;">${T("inWordsColon", { w: amountInWordsBg(doc.total) })}</div>` : ""}
+        <div style="font-style:italic;">${T("inWordsColon", { w: amountInWordsIn(dl, doc.total) })}</div>
       </div>
       ${doc.docType === "offer" ? renderOfferTerms(doc, T) : ""}
       <div style="display:flex; justify-content:space-between; font-size:12px; color:#555; margin-top:3rem;">
