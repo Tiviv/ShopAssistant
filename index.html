@@ -433,7 +433,7 @@ const TRANSLATIONS = {
     alwaysBgNote: "Фактурите и кредитните известия се печатат винаги на български, независимо от езика на приложението.",
     towardsInvoiceNo: "към фактура № {n}", dateColon: "Дата: {d}",
     goodsService: "Стока / услуга", unitPrice: "Ед. цена", sum: "Сума",
-    paymentMethodColon: "Начин на плащане: {m}", totalToPay: "Общо за плащане",
+    paymentMethodColon: "Начин на плащане: {m}", totalToPay: "Общо за плащане", inWordsColon: "Словом: {w}",
     preparedBy: "Съставил", receivedBy: "Получил", mol: "МОЛ",
 
     cashTitle: "Каса", day: "Ден", expectedCash: "Очаквано в брой", expectedCard: "Очаквано с карта",
@@ -655,7 +655,7 @@ const TRANSLATIONS = {
     alwaysBgNote: "Invoices and credit notes always print in Bulgarian, whatever language the app is in.",
     towardsInvoiceNo: "for invoice No. {n}", dateColon: "Date: {d}",
     goodsService: "Goods / service", unitPrice: "Unit price", sum: "Amount",
-    paymentMethodColon: "Payment method: {m}", totalToPay: "Total due",
+    paymentMethodColon: "Payment method: {m}", totalToPay: "Total due", inWordsColon: "In words: {w}",
     preparedBy: "Issued by", receivedBy: "Received by", mol: "Resp. person",
 
     cashTitle: "Cash register", day: "Day", expectedCash: "Expected in cash", expectedCard: "Expected by card",
@@ -768,6 +768,86 @@ function moneyIn(l, n) {
   return v.toLocaleString(l === "en" ? "en-IE" : "bg-BG", { style: "currency", currency: "EUR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 function money(n) { return moneyIn(lang, n); }
+
+// Bulgarian invoices state the total in words as well ("Словом: ..."). Whole
+// euros are spelled out; cents stay as digits, which is the usual practice.
+// "Евро" is neuter (едно/две евро), "хиляда" feminine (две хиляди), and
+// "милион" masculine (два милиона). The conjunction "и" goes before the last
+// part of the number: "сто двадесет и три", "хиляда и пет", "две хиляди и сто".
+const BG_ONES = {
+  m: ["", "един", "два", "три", "четири", "пет", "шест", "седем", "осем", "девет"],
+  f: ["", "една", "две", "три", "четири", "пет", "шест", "седем", "осем", "девет"],
+  n: ["", "едно", "две", "три", "четири", "пет", "шест", "седем", "осем", "девет"]
+};
+const BG_TEENS = ["десет", "единадесет", "дванадесет", "тринадесет", "четиринадесет", "петнадесет", "шестнадесет", "седемнадесет", "осемнадесет", "деветнадесет"];
+const BG_TENS = ["", "", "двадесет", "тридесет", "четиридесет", "петдесет", "шестдесет", "седемдесет", "осемдесет", "деветдесет"];
+const BG_HUNDREDS = ["", "сто", "двеста", "триста", "четиристотин", "петстотин", "шестстотин", "седемстотин", "осемстотин", "деветстотин"];
+// 1..999 as a list of words, "и" not yet added.
+function bgTripleParts(n, gender) {
+  const parts = [];
+  const h = Math.floor(n / 100), rest = n % 100, t = Math.floor(rest / 10), u = rest % 10;
+  if (h) parts.push(BG_HUNDREDS[h]);
+  if (rest >= 10 && rest < 20) parts.push(BG_TEENS[rest - 10]);
+  else {
+    if (t) parts.push(BG_TENS[t]);
+    if (u) parts.push(BG_ONES[gender][u]);
+  }
+  return parts;
+}
+function joinWithAnd(parts) {
+  if (parts.length < 2) return parts.join(" ");
+  return parts.slice(0, -1).join(" ") + " и " + parts[parts.length - 1];
+}
+function bgIntegerWords(n, gender) {
+  if (n === 0) return "нула";
+  const millions = Math.floor(n / 1e6), thousands = Math.floor(n / 1000) % 1000, units = n % 1000;
+  // Each group becomes one chunk; a chunk of several words carries its own "и".
+  const scaled = (k, g, word) => { const p = bgTripleParts(k, g); p[p.length - 1] += " " + word; return p; };
+  const chunks = [];
+  if (millions) chunks.push(millions === 1 ? ["един милион"] : scaled(millions, "m", "милиона"));
+  if (thousands) chunks.push(thousands === 1 ? ["хиляда"] : scaled(thousands, "f", "хиляди"));
+  if (units) chunks.push(bgTripleParts(units, gender));
+  const last = chunks.pop();
+  const head = chunks.map(joinWithAnd);
+  if (last.length === 1 && head.length) return head.join(" ") + " и " + last[0];
+  return [...head, joinWithAnd(last)].join(" ");
+}
+// English offers get the same line in English: "One thousand two hundred
+// thirty-four euros and 80 cents".
+const EN_ONES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+const EN_TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+function enTriple(n) {
+  const parts = [];
+  const h = Math.floor(n / 100), rest = n % 100;
+  if (h) parts.push(EN_ONES[h] + " hundred");
+  if (rest >= 20) parts.push(EN_TENS[Math.floor(rest / 10)] + (rest % 10 ? "-" + EN_ONES[rest % 10] : ""));
+  else if (rest) parts.push(EN_ONES[rest]);
+  return parts.join(" ");
+}
+function enIntegerWords(n) {
+  if (n === 0) return "zero";
+  const groups = [[Math.floor(n / 1e6), " million"], [Math.floor(n / 1000) % 1000, " thousand"], [n % 1000, ""]];
+  return groups.filter(([k]) => k).map(([k, w]) => enTriple(k) + w).join(" ");
+}
+function amountInWordsEn(total) {
+  const v = Number(total) || 0;
+  const allCents = Math.round(Math.abs(v) * 100);
+  const euros = Math.floor(allCents / 100), cents = allCents % 100;
+  let words = enIntegerWords(euros) + (euros === 1 ? " euro" : " euros");
+  if (cents) words += " and " + String(cents).padStart(2, "0") + (cents === 1 ? " cent" : " cents");
+  if (v < 0 && allCents) words = "minus " + words;
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+function amountInWordsIn(l, total) { return l === "en" ? amountInWordsEn(total) : amountInWordsBg(total); }
+function amountInWordsBg(total) {
+  const v = Number(total) || 0;
+  const allCents = Math.round(Math.abs(v) * 100);
+  const euros = Math.floor(allCents / 100), cents = allCents % 100;
+  let words = bgIntegerWords(euros, "n") + " евро";
+  if (cents) words += " и " + String(cents).padStart(2, "0") + (cents === 1 ? " евроцент" : " евроцента");
+  if (v < 0 && allCents) words = "минус " + words;
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 function todayStr() { return new Date().toISOString().slice(0, 10); }
 // todayStr() reads the UTC date. The till is closed late in the evening, when
 // the shop's own date can already be a day ahead of UTC, and that day still has
@@ -2914,6 +2994,7 @@ function renderPrintable(doc) {
         <div>${T("taxBase")}: ${m(doc.subtotal)}</div>
         <div>${T("vatLabel")} (${doc.vatRate}%): ${m(doc.vatAmount)}</div>
         <div style="font-weight:600; font-size:15px;">${T("totalToPay")}: ${m(doc.total)}</div>
+        <div style="font-style:italic;">${T("inWordsColon", { w: amountInWordsIn(dl, doc.total) })}</div>
       </div>
       ${doc.docType === "offer" ? renderOfferTerms(doc, T) : ""}
       <div style="display:flex; justify-content:space-between; font-size:12px; color:#555; margin-top:3rem;">
