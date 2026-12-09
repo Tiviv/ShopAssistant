@@ -434,7 +434,8 @@ const TRANSLATIONS = {
     towardsInvoiceNo: "към фактура № {n}", dateColon: "Дата: {d}",
     goodsService: "Стока / услуга", unitPrice: "Ед. цена", sum: "Сума",
     paymentMethodColon: "Начин на плащане: {m}", totalToPay: "Общо за плащане", inWordsColon: "Словом: {w}",
-    preparedBy: "Съставил", receivedBy: "Получил", mol: "МОЛ",
+    preparedBy: "Съставил", receivedBy: "Получил", mol: "МОЛ", city: "Град",
+    citySchemaMissing: "Полетата „Град“ и „МОЛ“ още не са в базата. Изпълнете отново supabase/schema.sql в Supabase → SQL Editor, за да ги запазвате.",
 
     cashTitle: "Каса", day: "Ден", expectedCash: "Очаквано в брой", expectedCard: "Очаквано с карта",
     expectedBank: "Очаквано с банков превод", netForDay: "Нетно за деня ({inv}, {ret})",
@@ -656,7 +657,8 @@ const TRANSLATIONS = {
     towardsInvoiceNo: "for invoice No. {n}", dateColon: "Date: {d}",
     goodsService: "Goods / service", unitPrice: "Unit price", sum: "Amount",
     paymentMethodColon: "Payment method: {m}", totalToPay: "Total due", inWordsColon: "In words: {w}",
-    preparedBy: "Issued by", receivedBy: "Received by", mol: "Resp. person",
+    preparedBy: "Issued by", receivedBy: "Received by", mol: "Resp. person", city: "City",
+    citySchemaMissing: "The \"City\" and \"Resp. person\" fields are not in the database yet. Re-run supabase/schema.sql in Supabase → SQL Editor to save them.",
 
     cashTitle: "Cash register", day: "Day", expectedCash: "Expected in cash", expectedCard: "Expected by card",
     expectedBank: "Expected by bank transfer", netForDay: "Net for the day ({inv}, {ret})",
@@ -904,7 +906,7 @@ function fieldError(errs, key) { return errs[key] ? `<div class="field-error">${
 
 function defaultState() {
   return {
-    settings: { companyName: "", eik: "", vatNumber: "", address: "", mol: "", iban: "", nextInvoiceNo: 1, nextOfferNo: 1, nextCreditNo: 1, nextReceiptNo: 1, categories: [] },
+    settings: { companyName: "", eik: "", vatNumber: "", city: "", address: "", mol: "", iban: "", nextInvoiceNo: 1, nextOfferNo: 1, nextCreditNo: 1, nextReceiptNo: 1, categories: [] },
     products: [],
     customers: [],
     documents: [],
@@ -920,23 +922,41 @@ function settingsRowToObj(row) {
   if (!row) return defaultState().settings;
   return {
     companyName: row.company_name || "", eik: row.eik || "", vatNumber: row.vat_number || "",
-    address: row.address || "", mol: row.mol || "", iban: row.iban || "",
+    city: row.city || "", address: row.address || "", mol: row.mol || "", iban: row.iban || "",
     nextInvoiceNo: row.next_invoice_no, nextOfferNo: row.next_offer_no, nextCreditNo: row.next_credit_no,
     nextReceiptNo: row.next_receipt_no,
     categories: row.categories == null ? [] : row.categories
   };
 }
+// City (settings, customers) and МОЛ (customers) only exist once schema.sql
+// has been re-run. Until then they are left out of every write, so saving a
+// customer or the company details keeps working; the forms say why the two
+// fields are greyed out. The settings row is read with select("*"), so whether
+// it carries a "city" key tells us which schema the database has.
+let hasCitySchema = true;
+function noteCitySchema(settingsRow) { if (settingsRow) hasCitySchema = Object.prototype.hasOwnProperty.call(settingsRow, "city"); }
 function settingsObjToRow(obj) {
   return {
     company_name: obj.companyName, eik: obj.eik, vat_number: obj.vatNumber,
-    address: obj.address, mol: obj.mol, iban: obj.iban
+    address: obj.address, mol: obj.mol, iban: obj.iban,
+    ...(hasCitySchema ? { city: obj.city || "" } : {})
   };
 }
 function customerRowToObj(row) {
-  return { id: row.id, name: row.name, eik: row.eik, vatNumber: row.vat_number, address: row.address, phone: row.phone, email: row.email };
+  return { id: row.id, name: row.name, eik: row.eik, vatNumber: row.vat_number, mol: row.mol || "", city: row.city || "", address: row.address, phone: row.phone, email: row.email };
 }
 function customerObjToRow(obj) {
-  return { name: obj.name, eik: obj.eik || "", vat_number: obj.vatNumber || "", address: obj.address || "", phone: obj.phone || "", email: obj.email || "" };
+  return { name: obj.name, eik: obj.eik || "", vat_number: obj.vatNumber || "", address: obj.address || "", phone: obj.phone || "", email: obj.email || "",
+    ...(hasCitySchema ? { mol: obj.mol || "", city: obj.city || "" } : {}) };
+}
+// The recipient/supplier block on every printed document: city and address on
+// their own lines, then МОЛ. Documents saved before the split have no city and
+// simply print the address as before.
+function partyLines(T, p) {
+  if (!p) return "";
+  return (p.city ? `<div>${T("city")}: ${esc(p.city)}</div>` : "")
+    + (p.address ? `<div>${T("address")}: ${esc(p.address)}</div>` : "")
+    + (p.mol ? `<div>${T("mol")}: ${esc(p.mol)}</div>` : "");
 }
 function docRowToObj(row) {
   return {
@@ -1150,6 +1170,7 @@ async function loadAllData() {
       if (ins.error) throw ins.error;
       settingsRow = ins.data;
     }
+    noteCitySchema(settingsRow);
 
     state = {
       settings: settingsRowToObj(settingsRow),
@@ -1199,7 +1220,7 @@ async function refetchTable(table) {
     if (!error) { state.documents = data.map(docRowToObj); cacheState(); render(); }
   } else if (table === "settings") {
     const { data, error } = await supabaseClient.from("settings").select("*").eq("owner_id", uidUser).maybeSingle();
-    if (!error && data) { state.settings = settingsRowToObj(data); cacheState(); render(); }
+    if (!error && data) { noteCitySchema(data); state.settings = settingsRowToObj(data); cacheState(); render(); }
   } else if (table === "cash_closings") {
     const { data, error } = await supabaseClient.from("cash_closings").select("*").eq("owner_id", uidUser).order("date");
     if (!error) { state.cashClosings = data.map(cashClosingRowToObj); cacheState(); render(); }
@@ -1591,7 +1612,7 @@ function renderProducts() {
 }
 
 // ---------- CUSTOMERS ----------
-function newCustomer() { editingCustomer = { id: null, name: "", eik: "", vatNumber: "", address: "", phone: "", email: "" }; customerErrors = {}; render(); }
+function newCustomer() { editingCustomer = { id: null, name: "", eik: "", vatNumber: "", mol: "", city: "", address: "", phone: "", email: "" }; customerErrors = {}; render(); }
 function editCustomer(id) { editingCustomer = { ...state.customers.find(c => c.id === id) }; customerErrors = {}; viewingCustomerId = null; render(); }
 function cancelCustomerEdit() { editingCustomer = null; customerErrors = {}; render(); }
 function updateCustomerField(field, value) { editingCustomer[field] = value; }
@@ -1624,6 +1645,7 @@ function closeCustomerDetails() { viewingCustomerId = null; render(); }
 function renderCustomerDetailsModal(c) {
   const rows = [
     [t("nameCompany"), c.name], [t("eik"), c.eik || "—"], [t("vatNumber"), c.vatNumber || "—"],
+    [t("mol"), c.mol || "—"], [t("city"), c.city || "—"],
     [t("address"), c.address || "—"], [t("phone"), c.phone || "—"], [t("email"), c.email || "—"]
   ];
   return `
@@ -1648,15 +1670,18 @@ function renderCustomers() {
         <div class="field-wrap ${err.name ? 'has-error' : ''}"><label class="field">${t("nameCompany")}</label><input value="${esc(editingCustomer.name)}" oninput="updateCustomerField('name', this.value)" placeholder="${t("customerNamePlaceholder")}">${fieldError(err, "name")}</div>
         <div class="field-wrap ${err.eik ? 'has-error' : ''}"><label class="field">${t("eik")}</label><input value="${esc(editingCustomer.eik)}" oninput="updateCustomerField('eik', this.value)">${fieldError(err, "eik")}</div>
         <div class="field-wrap ${err.vatNumber ? 'has-error' : ''}"><label class="field">${t("vatNumber")}</label><input value="${esc(editingCustomer.vatNumber)}" oninput="updateCustomerField('vatNumber', this.value)" placeholder="BG123456789">${fieldError(err, "vatNumber")}</div>
+        <div class="field-wrap"><label class="field">${t("mol")}</label><input value="${esc(editingCustomer.mol || "")}" ${hasCitySchema ? `oninput="updateCustomerField('mol', this.value)"` : "disabled"}></div>
+        <div class="field-wrap"><label class="field">${t("city")}</label><input value="${esc(editingCustomer.city || "")}" ${hasCitySchema ? `oninput="updateCustomerField('city', this.value)"` : "disabled"}></div>
         <div class="field-wrap"><label class="field">${t("address")}</label><input value="${esc(editingCustomer.address)}" oninput="updateCustomerField('address', this.value)"></div>
         <div class="field-wrap ${err.phone ? 'has-error' : ''}"><label class="field">${t("phone")}</label><input value="${esc(editingCustomer.phone)}" oninput="updateCustomerField('phone', this.value)">${fieldError(err, "phone")}</div>
         <div class="field-wrap ${err.email ? 'has-error' : ''}"><label class="field">${t("email")}</label><input value="${esc(editingCustomer.email)}" oninput="updateCustomerField('email', this.value)">${fieldError(err, "email")}</div>
       </div>
+      ${hasCitySchema ? "" : `<p class="muted" style="font-size:12px; margin:8px 0 0;">${t("citySchemaMissing")}</p>`}
       <div class="savebar"><button class="primary" onclick="saveCustomer()">${t("save")}</button><button onclick="cancelCustomerEdit()">${t("cancel")}</button></div>
     </div>
   ` : "";
   const viewingCustomer = viewingCustomerId ? state.customers.find(c => c.id === viewingCustomerId) : null;
-  const shown = state.customers.filter(c => matchesSearch([c.name, c.eik, c.vatNumber, c.phone, c.email], customerSearch));
+  const shown = state.customers.filter(c => matchesSearch([c.name, c.eik, c.vatNumber, c.city, c.phone, c.email], customerSearch));
   return `
     <div class="row"><h2>${t("navCustomers")}</h2><button class="primary" ${offline ? "disabled" : ""} onclick="newCustomer()">${t("newCustomer")}</button></div>
     ${editForm}
@@ -1783,7 +1808,7 @@ async function deleteCategory(name) {
   if (await saveCategories(cfg)) render();
 }
 
-function emptyManualCustomer() { return { name: "", eik: "", vatNumber: "", address: "" }; }
+function emptyManualCustomer() { return { name: "", eik: "", vatNumber: "", mol: "", city: "", address: "" }; }
 let docErrors = {};
 // A one-off buyer — someone who may never accept the offer — gets their details
 // typed straight onto the document instead of becoming a permanent customer.
@@ -1921,7 +1946,8 @@ function editDoc(id) {
     manual: !d.customerId && !!(d.customerSnapshot || d.customerName),
     manualCustomer: d.customerSnapshot
       ? { name: d.customerSnapshot.name || d.customerName || "", eik: d.customerSnapshot.eik || "",
-          vatNumber: d.customerSnapshot.vatNumber || "", address: d.customerSnapshot.address || "" }
+          vatNumber: d.customerSnapshot.vatNumber || "", mol: d.customerSnapshot.mol || "",
+          city: d.customerSnapshot.city || "", address: d.customerSnapshot.address || "" }
       : { ...emptyManualCustomer(), name: d.customerName || "" },
     items: d.items.length ? d.items.map(it => ({ ...it })) : [emptyLineItem()],
     vatRate: d.vatRate, paid: d.paid, paymentMethod: d.paymentMethod || "cash",
@@ -2048,7 +2074,8 @@ async function saveDoc() {
   // the buyer is on file or not.
   const manualSnap = docForm.manual
     ? { name: docForm.manualCustomer.name.trim(), eik: docForm.manualCustomer.eik.trim(),
-        vatNumber: docForm.manualCustomer.vatNumber.trim(), address: docForm.manualCustomer.address.trim() }
+        vatNumber: docForm.manualCustomer.vatNumber.trim(), mol: (docForm.manualCustomer.mol || "").trim(),
+        city: (docForm.manualCustomer.city || "").trim(), address: docForm.manualCustomer.address.trim() }
     : null;
   const tot = computeDocTotals();
 
@@ -2135,7 +2162,7 @@ async function ensureCustomerForOffer(offerDoc) {
   const res = await supabaseClient.from("customers").insert({
     owner_id: shopId(),
     ...customerObjToRow({ name, eik: snap.eik || "", vatNumber: snap.vatNumber || "",
-      address: snap.address || "", phone: "", email: "" })
+      mol: snap.mol || "", city: snap.city || "", address: snap.address || "", phone: "", email: "" })
   }).select().single();
   if (res.error) { console.error("saving customer from offer failed", res.error); flashSaved(false, t("errorPrefix") + res.error.message); return null; }
   state.customers.push(customerRowToObj(res.data));
@@ -2577,8 +2604,8 @@ function exportExcel() {
     { name: t("sheetProducts"), rows: [[t("name"), t("category"), t("unit"), t("price"), t("stock")],
       ...state.products.map(p => [p.name, categoryLabel(p.category), unitLabel(p.unit), num(p.price),
         p.stock == null ? "" : num(p.stock)])] },
-    { name: t("sheetCustomers"), rows: [[t("nameCompany"), t("eik"), t("vatNumber"), t("address"), t("phone"), t("email")],
-      ...state.customers.map(c => [c.name, c.eik, c.vatNumber, c.address, c.phone, c.email])] },
+    { name: t("sheetCustomers"), rows: [[t("nameCompany"), t("eik"), t("vatNumber"), t("mol"), t("city"), t("address"), t("phone"), t("email")],
+      ...state.customers.map(c => [c.name, c.eik, c.vatNumber, c.mol || "", c.city || "", c.address, c.phone, c.email])] },
     { name: t("sheetDocuments"), rows: [[t("colDocType"), t("numberShort"), t("date"), t("client"), t("eik"),
       t("taxBase"), t("vatLabel"), t("total"), t("status"), t("payment"), t("colRelated")],
       ...docs.map(d => [docTypeLabel(d.docType), num(d.number), d.date, d.customerName,
@@ -2730,13 +2757,17 @@ function renderDocForm() {
       ${hasManualNumber(docForm.docType) && !docForm.editingId ? `<p class="muted" style="font-size:12px; margin:0 0 8px;">${t("docNumberHint")}</p>` : ""}
       ${docForm.manual ? `
         <p class="muted" style="font-size:12px; margin:0 0 8px;">${t("manualCustomerHint")}</p>
-        <div class="grid" style="grid-template-columns: 2fr 1fr 1fr 2fr; margin-bottom:6px;">
+        <div class="grid" style="grid-template-columns: 2fr 1fr 1fr; margin-bottom:6px;">
           <div class="field-wrap ${docErrors.name ? "has-error" : ""}"><label class="field">${t("nameCompany")}</label>
             <input value="${esc(docForm.manualCustomer.name)}" oninput="updateManualCustomer('name', this.value)" placeholder="${t("customerNamePlaceholder")}">${fieldError(docErrors, "name")}</div>
           <div class="field-wrap ${docErrors.eik ? "has-error" : ""}"><label class="field">${t("eik")}</label>
             <input value="${esc(docForm.manualCustomer.eik)}" oninput="updateManualCustomer('eik', this.value)">${fieldError(docErrors, "eik")}</div>
           <div class="field-wrap ${docErrors.vatNumber ? "has-error" : ""}"><label class="field">${t("vatNumber")}</label>
             <input value="${esc(docForm.manualCustomer.vatNumber)}" oninput="updateManualCustomer('vatNumber', this.value)">${fieldError(docErrors, "vatNumber")}</div>
+          <div class="field-wrap"><label class="field">${t("mol")}</label>
+            <input value="${esc(docForm.manualCustomer.mol || "")}" oninput="updateManualCustomer('mol', this.value)"></div>
+          <div class="field-wrap"><label class="field">${t("city")}</label>
+            <input value="${esc(docForm.manualCustomer.city || "")}" oninput="updateManualCustomer('city', this.value)"></div>
           <div class="field-wrap"><label class="field">${t("address")}</label>
             <input value="${esc(docForm.manualCustomer.address)}" oninput="updateManualCustomer('address', this.value)"></div>
         </div>
@@ -2869,14 +2900,14 @@ function renderPrintableReceipt(doc) {
           <div>${esc(doc.customerName) || "—"}</div>
           ${cust && cust.eik ? `<div>${T("eik")}: ${esc(cust.eik)}</div>` : ""}
           ${cust && cust.vatNumber ? `<div>${T("vatNumber")}: ${esc(cust.vatNumber)}</div>` : ""}
-          ${cust && cust.address ? `<div>${esc(cust.address)}</div>` : ""}
+          ${partyLines(T, cust)}
         </div>
         <div>
           <div style="font-weight:600; margin-bottom:4px;">${T("issuer")}:</div>
           <div>${esc(st.companyName) || "—"}</div>
           <div>${T("eik")}: ${esc(st.eik) || "—"}</div>
           ${st.vatNumber ? `<div>${T("vatNumber")}: ${esc(st.vatNumber)}</div>` : ""}
-          ${st.address ? `<div>${esc(st.address)}</div>` : ""}
+          ${partyLines(T, st)}
         </div>
       </div>
       <table style="border-collapse:collapse; width:100%;">
@@ -2953,8 +2984,7 @@ function renderPrintable(doc) {
           <div>${esc(s.companyName) || "—"}</div>
           <div>${T("eik")}: ${esc(s.eik) || "—"}</div>
           ${s.vatNumber ? `<div>${T("vatNumber")}: ${esc(s.vatNumber)}</div>` : ""}
-          <div>${esc(s.address) || "—"}</div>
-          ${s.mol ? `<div>${T("mol")}: ${esc(s.mol)}</div>` : ""}
+          ${partyLines(T, s)}
           ${doc.docType === "offer" && doc.contactPhone ? `<div>${T("phone")}: ${esc(doc.contactPhone)}</div>` : ""}
           ${doc.docType === "offer" && doc.contactEmail ? `<div>${T("email")}: ${esc(doc.contactEmail)}</div>` : ""}
         </div>
@@ -2963,7 +2993,7 @@ function renderPrintable(doc) {
           <div>${esc(doc.customerName) || "—"}</div>
           ${cust && cust.eik ? `<div>${T("eik")}: ${esc(cust.eik)}</div>` : ""}
           ${cust && cust.vatNumber ? `<div>${T("vatNumber")}: ${esc(cust.vatNumber)}</div>` : ""}
-          ${cust && cust.address ? `<div>${esc(cust.address)}</div>` : ""}
+          ${partyLines(T, cust)}
         </div>
       </div>
       <table>
@@ -3252,6 +3282,7 @@ async function saveSettings() {
   if (Object.keys(settingsErrors).length) { render(); return; }
   const res = await supabaseClient.from("settings").update(settingsObjToRow(settingsForm)).eq("owner_id", shopId()).select().single();
   if (res.error) { flashSaved(false, t("errorPrefix") + res.error.message); return; }
+  noteCitySchema(res.data);
   state.settings = settingsRowToObj(res.data);
   settingsForm = null; settingsEditing = false; settingsErrors = {};
   cacheState(); flashSaved(true);
@@ -3279,6 +3310,7 @@ function renderSettings() {
         ${field(t("eik"), "eik")}
         ${field(t("vatNumber"), "vatNumber", "BG123456789")}
         ${field(t("mol"), "mol")}
+        ${hasCitySchema ? field(t("city"), "city") : `<div class="field-wrap"><label class="field">${t("city")}</label><input value="" disabled title="${esc(t("citySchemaMissing"))}"></div>`}
         ${field(t("address"), "address")}
         ${field("IBAN", "iban", "BG00XXXX00000000000000")}
         <div class="field-wrap"><label class="field">${t("nextInvoiceNo")}</label><input value="${s.nextInvoiceNo}" disabled title="${t("autoNumberHint")}"></div>
@@ -3289,6 +3321,7 @@ function renderSettings() {
         ? `<div class="savebar"><button class="primary" ${offline ? "disabled" : ""} onclick="saveSettings()">${t("saveSettings")}</button><button onclick="cancelSettingsEdit()">${t("cancel")}</button></div>`
         : `<div class="savebar"><button ${offline ? "disabled" : ""} onclick="editSettings()">${t("edit")}</button></div>`}
     </div>
+    ${hasCitySchema ? "" : `<p class="muted">${t("citySchemaMissing")}</p>`}
     <p class="muted">${t("accountantHint")}</p>
     ${renderCategoriesCard()}
   `;
@@ -3342,7 +3375,7 @@ function productKey(p) {
 }
 function customerKey(c) {
   return JSON.stringify([normStr(c.name), normStr(c.eik), normStr(c.vatNumber),
-    normStr(c.address), normStr(c.phone), normStr(c.email)]);
+    normStr(c.address), normStr(c.phone), normStr(c.email), normStr(c.mol), normStr(c.city)]);
 }
 function lineKey(it) {
   return [normStr(it.category), normStr(it.name), normStr(it.unit),
@@ -3590,7 +3623,7 @@ async function restoreSettings(imported, mode, insertedDocs) {
   const src = imported.settings || {};
   const patch = {};
   const fields = { companyName: "company_name", eik: "eik", vatNumber: "vat_number",
-    address: "address", mol: "mol", iban: "iban" };
+    address: "address", mol: "mol", iban: "iban", ...(hasCitySchema ? { city: "city" } : {}) };
   for (const [objKey, col] of Object.entries(fields)) {
     const incoming = normStr(src[objKey]);
     if (!incoming) continue;

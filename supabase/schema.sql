@@ -114,6 +114,15 @@ alter table public.documents add column if not exists contact_email text;
 alter table public.documents add column if not exists payment_methods text[];
 alter table public.documents add column if not exists payment_note text;
 
+-- Users asked for the city apart from the street address, and for a МОЛ
+-- (материално отговорно лице) on the customer, as Bulgarian invoices,
+-- offers and goods receipts usually show them. The shop's own МОЛ already
+-- lives in settings.mol. Empty by default, so existing rows need no values;
+-- documents keep a copy in customer_snapshot, so no change there.
+alter table public.settings add column if not exists city text not null default '';
+alter table public.customers add column if not exists city text not null default '';
+alter table public.customers add column if not exists mol text not null default '';
+
 create table if not exists public.cash_closings (
   owner_id uuid not null references auth.users(id) on delete cascade,
   date date not null,
