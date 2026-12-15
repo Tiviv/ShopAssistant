@@ -123,10 +123,17 @@
   .backup-warning { background: var(--warning-bg); color: var(--warning); padding: 0.8rem 1rem; border-radius: var(--radius); font-size: 13px; margin-bottom: 1rem; }
   .info-box { background: var(--accent-bg); color: var(--accent); padding: 0.8rem 1rem; border-radius: var(--radius); font-size: 13px; margin-bottom: 1rem; }
   .error-box { background: var(--danger-bg); color: var(--danger); padding: 0.8rem 1rem; border-radius: var(--radius); font-size: 13px; margin-bottom: 1rem; }
+  .print-sheet + .print-sheet { margin-top: 1.5rem; }
+  .copy-mark { font-size: 12px; font-weight: 700; letter-spacing: 0.12em; border: 1.5px solid #111; padding: 2px 10px; display: inline-block; margin-bottom: 6px; }
+  /* A zero page margin is what makes browsers drop their own header (title)
+     and footer (URL, date) when printing; the sheet carries its own margin. */
+  @page { size: A4; margin: 0; }
   @media print {
     .no-print { display: none !important; }
     .sidebar { display: none !important; }
     main { padding: 0; }
+    .print-sheet { border: none; max-width: none; padding: 14mm 16mm; }
+    .print-sheet + .print-sheet { margin-top: 0; break-before: page; page-break-before: always; }
   }
   input[type="file"] { padding: 4px; }
 
@@ -433,7 +440,7 @@ const TRANSLATIONS = {
     alwaysBgNote: "Фактурите и кредитните известия се печатат винаги на български, независимо от езика на приложението.",
     towardsInvoiceNo: "към фактура № {n}", dateColon: "Дата: {d}",
     goodsService: "Стока / услуга", unitPrice: "Ед. цена", sum: "Сума",
-    paymentMethodColon: "Начин на плащане: {m}", totalToPay: "Общо за плащане", inWordsColon: "Словом: {w}",
+    paymentMethodColon: "Начин на плащане: {m}", copyOriginal: "ОРИГИНАЛ", copyCopy: "КОПИЕ", bankAccountColon: "Банкова сметка (IBAN): {iban}", ibanMissingHint: "Банковата сметка не излиза на фактурата, защото не е попълнен IBAN в Настройки.", totalToPay: "Общо за плащане", inWordsColon: "Словом: {w}",
     preparedBy: "Съставил", receivedBy: "Получил", mol: "МОЛ", city: "Град",
     citySchemaMissing: "Полетата „Град“ и „МОЛ“ още не са в базата. Изпълнете отново supabase/schema.sql в Supabase → SQL Editor, за да ги запазвате.",
 
@@ -656,7 +663,7 @@ const TRANSLATIONS = {
     alwaysBgNote: "Invoices and credit notes always print in Bulgarian, whatever language the app is in.",
     towardsInvoiceNo: "for invoice No. {n}", dateColon: "Date: {d}",
     goodsService: "Goods / service", unitPrice: "Unit price", sum: "Amount",
-    paymentMethodColon: "Payment method: {m}", totalToPay: "Total due", inWordsColon: "In words: {w}",
+    paymentMethodColon: "Payment method: {m}", copyOriginal: "ORIGINAL", copyCopy: "COPY", bankAccountColon: "Bank account (IBAN): {iban}", ibanMissingHint: "The bank account is not printed because no IBAN is set in Settings.", totalToPay: "Total due", inWordsColon: "In words: {w}",
     preparedBy: "Issued by", receivedBy: "Received by", mol: "Resp. person", city: "City",
     citySchemaMissing: "The \"City\" and \"Resp. person\" fields are not in the database yet. Re-run supabase/schema.sql in Supabase → SQL Editor to save them.",
 
@@ -1010,6 +1017,11 @@ let editingProduct = null;
 let editingCustomer = null;
 let docForm = null;
 let printingDocId = null;
+// Browsers that still print their own header despite the zero page margin
+// (Safari, mostly) put the page title there, so it is blanked while printing.
+let titleBeforePrint = null;
+window.addEventListener("beforeprint", () => { titleBeforePrint = document.title; document.title = " "; });
+window.addEventListener("afterprint", () => { if (titleBeforePrint !== null) document.title = titleBeforePrint; titleBeforePrint = null; });
 let printLang = null; // per-print language override for offers; null = follow interface
 let productErrors = {};
 let customerErrors = {};
@@ -2955,6 +2967,12 @@ function renderPrintable(doc) {
   const typeLabel = doc.docType === "invoice" ? T("printInvoice") : doc.docType === "offer" ? T("printOffer") : T("printCredit");
   const cust = doc.customerSnapshot;
   const s = state.settings;
+  // Invoices and credit notes go out as two sheets: the original for the
+  // customer and a copy for the shop's accountant.
+  const copies = doc.docType === "offer" ? [null] : ["copyOriginal", "copyCopy"];
+  // An invoice paid by transfer prints the account to pay into.
+  const bankInvoice = doc.docType === "invoice" && doc.paymentMethod === "bank";
+  const showIban = bankInvoice && !!s.iban;
   return `
     <div class="no-print" style="margin-bottom:1rem;">
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -2968,8 +2986,13 @@ function renderPrintable(doc) {
           </div>` : ""}
       </div>
       ${doc.docType !== "offer" && lang === "en" ? `<p class="muted" style="font-size:12px; margin:8px 0 0;">${t("alwaysBgNote")}</p>` : ""}
+      ${!bankInvoice || showIban ? "" : `<p class="muted" style="font-size:12px; margin:8px 0 0;">${t("ibanMissingHint")}</p>`}
     </div>
+    ${copies.map(copy => sheet(copy)).join("")}
+  `;
+  function sheet(copy) { return `
     <div class="print-sheet" lang="${dl}">
+      ${copy ? `<div style="text-align:right;"><span class="copy-mark">${T(copy)}</span></div>` : ""}
       <div style="display:flex; justify-content:space-between; margin-bottom:1.5rem;">
         <div>
           <div style="font-size:20px; font-weight:600;">${typeLabel}</div>
@@ -3021,6 +3044,7 @@ function renderPrintable(doc) {
       })()}
       <div style="text-align:right; font-size:13px; margin: 1rem 0 2rem;">
         ${doc.docType === "invoice" ? `<div>${T("paymentMethodColon", { m: paymentLabelIn(dl, doc.paymentMethod) })}</div>` : ""}
+        ${showIban ? `<div>${T("bankAccountColon", { iban: esc(s.iban) })}</div>` : ""}
         <div>${T("taxBase")}: ${m(doc.subtotal)}</div>
         <div>${T("vatLabel")} (${doc.vatRate}%): ${m(doc.vatAmount)}</div>
         <div style="font-weight:600; font-size:15px;">${T("totalToPay")}: ${m(doc.total)}</div>
@@ -3032,7 +3056,7 @@ function renderPrintable(doc) {
         <div>${T("receivedBy")}: _______________</div>
       </div>
     </div>
-  `;
+  `; }
 }
 
 function renderOfferTerms(doc, T) {
