@@ -956,6 +956,18 @@ function customerObjToRow(obj) {
   return { name: obj.name, eik: obj.eik || "", vat_number: obj.vatNumber || "", address: obj.address || "", phone: obj.phone || "", email: obj.email || "",
     ...(hasCitySchema ? { mol: obj.mol || "", city: obj.city || "" } : {}) };
 }
+// Printed document numbers are 10 digits with leading zeros, as Bulgarian
+// invoices are expected to be (34 -> 0000000034).
+function docNo(n) { return String(n).padStart(10, "0"); }
+// Signature lines at the foot of a printout: the supplier's МОЛ signs as
+// "Съставил", the customer's as "Получил", with a line left to sign on.
+function signatureLines(T, supplier, customer) {
+  const line = (label, p) => `<div>${T(label)}: ${p && p.mol ? esc(p.mol) + " " : ""}_______________</div>`;
+  return `<div style="display:flex; justify-content:space-between; gap:1rem; font-size:12px; color:#555; margin-top:3rem;">
+        ${line("preparedBy", supplier)}
+        ${line("receivedBy", customer)}
+      </div>`;
+}
 // The recipient/supplier block on every printed document: city and address on
 // their own lines, then МОЛ. Documents saved before the split have no city and
 // simply print the address as before.
@@ -2905,7 +2917,7 @@ function renderPrintableReceipt(doc) {
     </div>
     <div class="print-sheet" lang="bg">
       <div style="text-align:center; font-weight:600; font-size:17px; margin-bottom:0.3rem;">${T("printReceipt")}</div>
-      <div style="text-align:center; font-size:13px; margin-bottom:1.8rem;">${T("numberShort")} ${String(doc.number).padStart(6, "0")}</div>
+      <div style="text-align:center; font-size:13px; margin-bottom:1.8rem;">${T("numberShort")} ${docNo(doc.number)}</div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem; margin-bottom:2rem; font-size:13px;">
         <div>
           <div style="font-weight:600; margin-bottom:4px;">${T("recipient")}:</div>
@@ -2949,10 +2961,7 @@ function renderPrintableReceipt(doc) {
         </tbody>
       </table>
       <div style="font-size:13px; margin-top:2rem;">${T("dateColon", { d: doc.date })}</div>
-      <div style="display:flex; justify-content:space-between; font-size:12px; color:#555; margin-top:3rem;">
-        <div>${T("preparedBy")}: _______________</div>
-        <div>${T("receivedBy")}: _______________</div>
-      </div>
+      ${signatureLines(T, st, cust)}
     </div>
   `;
 }
@@ -2996,8 +3005,8 @@ function renderPrintable(doc) {
       <div style="display:flex; justify-content:space-between; margin-bottom:1.5rem;">
         <div>
           <div style="font-size:20px; font-weight:600;">${typeLabel}</div>
-          <div style="font-size:14px;">${T("numberShort")} ${String(doc.number).padStart(6, "0")}</div>
-          ${doc.relatedInvoiceNumber ? `<div style="font-size:13px;">${T("towardsInvoiceNo", { n: String(doc.relatedInvoiceNumber).padStart(6, "0") })}</div>` : ""}
+          <div style="font-size:14px;">${T("numberShort")} ${docNo(doc.number)}</div>
+          ${doc.relatedInvoiceNumber ? `<div style="font-size:13px;">${T("towardsInvoiceNo", { n: docNo(doc.relatedInvoiceNumber) })}</div>` : ""}
         </div>
         <div style="font-size:13px;">${T("dateColon", { d: doc.date })}</div>
       </div>
@@ -3042,7 +3051,7 @@ function renderPrintable(doc) {
           .map(r => T("numberShort") + " " + r.number + " / " + r.date).join(", ");
         return `<div style="font-size:12px; margin-top:0.5rem;">${T("includesReceipts", { list: esc(list) })}</div>`;
       })()}
-      <div style="text-align:right; font-size:13px; margin: 1rem 0 2rem;">
+      <div style="text-align:right; font-size:13px; margin: 2.5rem 0 2rem;">
         ${doc.docType === "invoice" ? `<div>${T("paymentMethodColon", { m: paymentLabelIn(dl, doc.paymentMethod) })}</div>` : ""}
         ${showIban ? `<div>${T("bankAccountColon", { iban: esc(s.iban) })}</div>` : ""}
         <div>${T("taxBase")}: ${m(doc.subtotal)}</div>
@@ -3051,10 +3060,7 @@ function renderPrintable(doc) {
         <div style="font-style:italic;">${T("inWordsColon", { w: amountInWordsIn(dl, doc.total) })}</div>
       </div>
       ${doc.docType === "offer" ? renderOfferTerms(doc, T) : ""}
-      <div style="display:flex; justify-content:space-between; font-size:12px; color:#555; margin-top:3rem;">
-        <div>${T("preparedBy")}: _______________</div>
-        <div>${T("receivedBy")}: _______________</div>
-      </div>
+      ${signatureLines(T, s, cust)}
     </div>
   `; }
 }
