@@ -184,6 +184,7 @@
   .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .search-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
   .search-box { max-width: 300px; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .mobile-topbar { display: none; }
   .sidebar-overlay { display: none; }
 
@@ -206,6 +207,9 @@
       display: block; position: fixed; inset: 0; background: rgba(20, 18, 14, 0.4); z-index: 55;
     }
     main { padding: 0.85rem; }
+    /* iPhone Safari zooms the whole page in when you tap a field whose text is
+       smaller than 16px, and stays zoomed, so cards get cut off on the right. */
+    input, select, textarea { font-size: 16px !important; }
     h2 { font-size: 18px; margin-bottom: 0.8rem; }
     .row { flex-direction: column; align-items: flex-start; gap: 10px; }
     .grid, .item-row { grid-template-columns: 1fr !important; }
